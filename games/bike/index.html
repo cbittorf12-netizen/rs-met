@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Highway Rider – Motorradspiel</title>
+<style>
+:root{--bg:#08111f;--panel:#111f32;--cyan:#42e8dc;--gold:#ffd166;--muted:#9db0c7}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(circle at 50% 0%,#19304b,#07101c 65%);color:#eef6ff;font-family:system-ui,Arial,sans-serif;min-height:100vh;display:flex;justify-content:center;padding:18px}
+.wrap{width:min(1050px,100%)}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+h1{font-size:clamp(24px,4vw,36px);margin:0;letter-spacing:1px}
+h1 span{color:var(--cyan)}
+.wallet{background:#17283d;border:1px solid #2a4561;border-radius:14px;padding:10px 16px;font-weight:800;color:var(--gold)}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:16px}
+.gamebox,.side{background:linear-gradient(180deg,#14243a,#0d1929);border:1px solid #263d57;border-radius:18px;overflow:hidden;box-shadow:0 18px 50px #0006}
+.gamebox{position:relative;min-height:500px}
+canvas{display:block;width:100%;height:560px;max-height:70vh;background:#172b38}
+.hud{position:absolute;top:12px;left:12px;right:12px;display:flex;justify-content:space-between;gap:8px;pointer-events:none}
+.pill{background:#071321d9;border:1px solid #ffffff24;border-radius:10px;padding:7px 10px;font-size:13px;font-weight:750}
+.overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#06101acb;padding:20px;text-align:center}
+.modal{max-width:390px;background:#102239;border:1px solid #3b5a77;border-radius:18px;padding:24px;box-shadow:0 20px 60px #0009}
+.modal h2{margin:0 0 8px;font-size:28px}
+.modal p{color:#c2d0df;line-height:1.5}
+.btn{border:0;border-radius:11px;padding:11px 16px;font-weight:850;cursor:pointer;background:var(--cyan);color:#05201f}
+.btn:hover{filter:brightness(1.08);transform:translateY(-1px)}
+.btn.secondary{background:#29415d;color:#eef6ff}
+.side{padding:16px}
+.side h2{margin:2px 0 8px;font-size:20px}
+.muted{color:var(--muted);font-size:13px;line-height:1.45}
+.statgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0 18px}
+.stat{background:#0b1726;border-radius:11px;padding:10px}
+.stat small{color:var(--muted);display:block}
+.stat b{font-size:19px}
+.bike-list{display:grid;gap:9px;margin-top:12px}
+.bike{display:flex;align-items:center;gap:10px;padding:10px;border:1px solid #2a405a;border-radius:12px;background:#0c1929}
+.bike.selected{border-color:var(--cyan);background:#10303a}
+.bike .emoji{font-size:26px}
+.bike-info{flex:1;min-width:0}
+.bike-info b{display:block}
+.bike-info small{color:var(--muted)}
+.bike button{padding:8px 10px;font-size:12px}
+.controls{margin-top:16px;padding:12px;background:#0b1726;border-radius:12px;font-size:13px;color:#c5d2e0;line-height:1.6}
+.mobile{display:none;gap:12px;justify-content:center;margin-top:12px}
+.mobile button{width:80px;height:54px;font-size:22px;background:#203b56;color:white;border:1px solid #42627e;border-radius:12px;touch-action:none}
+@media(max-width:800px){
+.layout{grid-template-columns:1fr}
+.gamebox{min-height:420px}
+canvas{height:500px}
+.side{order:2}
+.mobile{display:flex}
+}
+</style>
+</head>
+<body>
+<main class="wrap">
+<header>
+<h1>HIGHWAY <span>RIDER</span></h1>
+<div class="wallet">◆ <span id="money">0</span> Coins</div>
+</header>
+
+<div class="layout">
+<section>
+<div class="gamebox">
+<canvas id="game" width="720" height="900"></canvas>
+
+<div class="hud">
+<div class="pill">DISTANZ <span id="distance">0</span> m</div>
+<div class="pill">MULTIPLIKATOR x<span id="mult">1.0</span></div>
+<div class="pill">RUN <span id="runCoins">0</span> ◆</div>
+</div>
+
+<div class="overlay" id="overlay">
+<div class="modal">
+<h2 id="modalTitle">Bereit für die Autobahn?</h2>
+<p id="modalText">Weiche dem Verkehr aus, fahre knapp an Autos vorbei und sammle mit jedem Meter Coins. Knapp vorbei bringt Extra-Multiplikator!</p>
+<button class="btn" id="startBtn">FAHRT STARTEN</button>
+<p class="muted">Steuerung: ← → oder A / D · Auf Mobilgeräten die Pfeile nutzen</p>
+</div>
+</div>
+</div>
+
+<div class="mobile">
+<button id="leftBtn">◀</button>
+<button id="rightBtn">▶</button>
+</div>
+</section>
+
+<aside class="side">
+<h2>Deine Garage</h2>
+<p class="muted">Kaufe stärkere Motorräder. Schnellere Bikes bringen mehr Grund-Coins und reagieren etwas direkter.</p>
+
+<div class="statgrid">
+<div class="stat"><small>Bestweite</small><b id="best">0 m</b></div>
+<div class="stat"><small>Aktuelles Bike</small><b id="currentBike">Street</b></div>
+</div>
+
+<div class="bike-list" id="bikeList"></div>
+
+<div class="controls">
+<b>Spiel-Tipps</b><br>
+• Knapp an Autos vorbeifahren füllt den Near-Miss-Multiplikator.<br>
+• Je länger du fährst, desto mehr Coins verdienst du.<br>
+• Kollision beendet den Lauf – deine gesammelten Coins bleiben erhalten.
+</div>
+</aside>
+</div>
+</main>
+
+<script>
+const canvas=document.getElementById('game');
+const ctx=canvas.getContext('2d');
+
+const W=720,H=900;
+const lanes=[250,360,470];
+
+const bikes=[
+{name:'Street',price:0,speed:1,bonus:1,color:'#43e0d1',emoji:'🏍️',desc:'Ausgewogen'},
+{name:'Blitz',price:180,speed:1.12,bonus:1.2,color:'#ffb347',emoji:'🏍️',desc:'Schneller'},
+{name:'Phantom',price:450,speed:1.25,bonus:1.45,color:'#b79cff',emoji:'🏍️',desc:'Sehr schnell'},
+{name:'Apex',price:900,speed:1.4,bonus:1.8,color:'#ff6688',emoji:'🏍️',desc:'Profi-Bike'}
+];
+
+let money=Number(localStorage.getItem('hr_money')||0);
+let owned=JSON.parse(localStorage.getItem('hr_owned')||'[0]');
+let selected=Number(localStorage.getItem('hr_selected')||0);
+let best=Number(localStorage.getItem('hr_best')||0);
+
+let running=false;
+let player={lane:1,x:360,y:720};
+let cars=[];
+let distance=0;
+let runCoins=0;
+let mult=1;
+let roadOffset=0;
+let spawn=0;
+let last=0;
+
+const $=id=>document.getElementById(id);
+
+function save(){
+localStorage.setItem('hr_money',money);
+localStorage.setItem('hr_owned',JSON.stringify(owned));
+localStorage.setItem('hr_selected',selected);
+localStorage.setItem('hr_best',best);
+}
+
+function updateUI(){
+$('money').textContent=money;
+$('best').textContent=best+' m';
+$('currentBike').textContent=bikes[selected].name;
+
+$('bikeList').innerHTML=bikes.map((b,i)=>`
+<div class="bike ${i===selected?'selected':''}">
+<div class="emoji">${b.emoji}</div>
+<div class="bike-info">
+<b>${b.name}</b>
+<small>${b.desc} · x${b.bonus} Coins</small>
+</div>
+<button class="btn ${owned.includes(i)?'secondary':''}" data-bike="${i}">
+${owned.includes(i)?(selected===i?'Aktiv':'Wählen'):b.price+' ◆'}
+</button>
+</div>
+`).join('');
+
+document.querySelectorAll('[data-bike]').forEach(btn=>{
+btn.onclick=()=>{
+let i=+btn.dataset.bike;
+
+if(owned.includes(i)){
+selected=i;
+save();
+updateUI();
+}else if(money>=bikes[i].price){
+money-=bikes[i].price;
+owned.push(i);
+selected=i;
+save();
+updateUI();
+}
+};
+});
+}
+
+function start(){
+cars=[];
+distance=0;
+runCoins=0;
+mult=1;
+spawn=0;
+roadOffset=0;
+player.lane=1;
+player.x=lanes[1];
+running=true;
+
+$('overlay').style.display='none';
+last=performance.now();
+requestAnimationFrame(loop);
+}
+
+function end(){
+running=false;
+
+best=Math.max(best,Math.floor(distance));
+money+=runCoins;
+
+save();
+updateUI();
+
+$('modalTitle').textContent='Fahrt beendet!';
+$('modalText').textContent=`Du bist ${Math.floor(distance)} m gefahren und hast ${runCoins} Coins gesammelt.`;
+$('startBtn').textContent='NOCH EINE RUNDE';
+$('overlay').style.display='flex';
+}
+
+function move(dir){
+if(!running)return;
+player.lane=Math.max(0,Math.min(2,player.lane+dir));
+}
+
+window.addEventListener('keydown',e=>{
+if(['ArrowLeft','ArrowRight','a','d','A','D',' '].includes(e.key))e.preventDefault();
+if(e.repeat)return;
+
+if(e.key==='ArrowLeft'||e.key.toLowerCase()==='a')move(-1);
+if(e.key==='ArrowRight'||e.key.toLowerCase()==='d')move(1);
+if(e.key===' '&&!running)start();
+});
+
+$('leftBtn').onpointerdown=()=>move(-1);
+$('rightBtn').onpointerdown=()=>move(1);
+$('startBtn').onclick=start;
+
+function rounded(x,y,w,h,r,color){
+ctx.fillStyle=color;
+ctx.beginPath();
+ctx.roundRect(x,y,w,h,r);
+ctx.fill();
+}
+
+function drawRoad(){
+ctx.fillStyle='#254b3b';
+ctx.fillRect(0,0,W,H);
+
+for(let y=0;y<H;y+=80){
+ctx.fillStyle='#2d5945';
+ctx.fillRect(0,(y+roadOffset*.5)%H,W,34);
+}
+
+ctx.fillStyle='#343b43';
+ctx.fillRect(170,0,380,H);
+
+ctx.fillStyle='#d5d9d8';
+ctx.fillRect(166,0,5,H);
+ctx.fillRect(549,0,5,H);
+
+ctx.fillStyle='#f0f0d7';
+
+for(let y=-70;y<H;y+=150){
+let yy=(y+roadOffset)%H;
+ctx.fillRect(287,yy,7,78);
+ctx.fillRect(426,yy,7,78);
+}
+
+let section=Math.floor(distance/350)%4;
+
+if(section===1){
+ctx.fillStyle='#6b8790';
+ctx.fillRect(0,90,145,12);
+ctx.fillRect(575,610,145,12);
+}
+
+if(section===2){
+ctx.fillStyle='#c9a56a';
+for(let i=0;i<5;i++){
+ctx.beginPath();
+ctx.arc(50+i*25,(i*180+roadOffset*.7)%H,7,0,Math.PI*2);
+ctx.fill();
+}
+}
+
+if(section===3){
+ctx.fillStyle='#d8e6e8';
+ctx.fillRect(0,0,8,H);
+ctx.fillRect(W-8,0,8,H);
+}
+}
+
+function drawBike(x,y,color){
+ctx.save();
+ctx.translate(x,y);
+
+ctx.fillStyle='#080d12';
+ctx.beginPath();
+ctx.ellipse(0,23,17,34,0,0,Math.PI*2);
+ctx.fill();
+
+ctx.fillStyle=color;
+ctx.beginPath();
+ctx.moveTo(0,-38);
+ctx.lineTo(22,4);
+ctx.lineTo(13,30);
+ctx.lineTo(-13,30);
+ctx.lineTo(-22,4);
+ctx.closePath();
+ctx.fill();
+
+ctx.fillStyle='#dffcff';
+ctx.beginPath();
+ctx.ellipse(0,-20,8,12,0,0,Math.PI*2);
+ctx.fill();
+
+ctx.fillStyle='#182331';
+ctx.fillRect(-6,4,12,22);
+
+ctx.restore();
+}
+
+function drawCar(c){
+ctx.save();
+ctx.translate(c.x,c.y);
+
+rounded(-31,-52,62,105,13,c.color);
+rounded(-23,-35,46,34,8,'#9cc8d4');
+rounded(-24,17,48,25,7,'#25313d');
+
+ctx.fillStyle='#ffe9a8';
+ctx.fillRect(-27,-49,12,7);
+ctx.fillRect(15,-49,12,7);
+
+ctx.fillStyle='#ff5a59';
+ctx.fillRect(-27,43,12,6);
+ctx.fillRect(15,43,12,6);
+
+ctx.restore();
+}
+
+function loop(now){
+if(!running)return;
+
+let dt=Math.min((now-last)/16.67,2);
+last=now;
+
+let bike=bikes[selected];
+let speed=(5.2+distance/1800)*bike.speed;
+
+distance+=speed*dt*.8;
+roadOffset=(roadOffset+speed*dt*3)%150;
+
+player.x+=(lanes[player.lane]-player.x)*.22*dt;
+
+spawn+=dt;
+
+if(spawn>Math.max(25,62-distance/100)){
+spawn=0;
+
+let lane=Math.floor(Math.random()*3);
+
+cars.push({
+lane,
+x:lanes[lane],
+y:-100,
+color:['#e95e62','#5e9be9','#e9b64d','#a58ae8','#d4e0e8'][Math.floor(Math.random()*5)],
+speed:2.5+Math.random()*1.7
+});
+}
+
+let near=false;
+
+for(let c of cars){
+c.y+=(speed+c.speed)*dt*1.25;
+
+let dx=Math.abs(c.x-player.x);
+let dy=Math.abs(c.y-player.y);
+
+if(dx<53&&dy<72){
+end();
+return;
+}
+
+if(dx<94&&dy<125&&dy>65){
+near=true;
+}
+}
+
+cars=cars.filter(c=>c.y<H+100);
+
+if(near){
+mult=Math.min(5,mult+.018*dt);
+}else{
+mult=Math.max(1,mult-.008*dt);
+}
+
+runCoins+=Math.floor((speed*.12+.12)*bike.bonus*mult*dt);
+
+drawRoad();
+
+for(let c of cars){
+drawCar(c);
+}
+
+drawBike(player.x,player.y,bike.color);
+
+$('distance').textContent=Math.floor(distance);
+$('mult').textContent=mult.toFixed(1);
+$('runCoins').textContent=runCoins;
+
+requestAnimationFrame(loop);
+}
+
+function idle(){
+ctx.fillStyle='#254b3b';
+ctx.fillRect(0,0,W,H);
+
+drawRoad();
+
+drawBike(360,720,bikes[selected].color);
+
+for(let i=0;i<3;i++){
+drawCar({
+x:lanes[i],
+y:180+i*175,
+color:['#e95e62','#5e9be9','#e9b64d'][i]
+});
+}
+}
+
+updateUI();
+idle();
+</script>
+</body>
+</html>
