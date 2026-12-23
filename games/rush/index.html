@@ -1,0 +1,522 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>Coin Rush Duell</title>
+  <style>
+    :root {
+      --bg: #0c1018;
+      --panel: #151c2a;
+      --line: #2a364d;
+      --text: #f4f7fb;
+      --muted: #98a8c2;
+      --accent: #ff7a1a;
+      --cyan: #38bdf8;
+      --gold: #facc15;
+      --ok: #22c55e;
+    }
+    * { box-sizing: border-box; touch-action: manipulation; }
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+    }
+    .wrap {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      padding: 10px;
+      gap: 8px;
+    }
+    .hud {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 8px 12px;
+      font-size: 14px;
+    }
+    .score { font-weight: 800; font-size: 16px; }
+    .status { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .btn, select {
+      border: 1px solid var(--line);
+      background: #202a3d;
+      color: var(--text);
+      border-radius: 9px;
+      padding: 7px 11px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn.primary { border: 0; background: var(--accent); color: #140d07; }
+    .btn.ok { border: 0; background: var(--ok); color: #07190d; }
+    .btn.danger { border-color: rgba(248,113,113,.45); background: rgba(127,29,29,.35); color: #fecaca; }
+    .btn:disabled { opacity: .55; cursor: default; }
+    .board {
+      position: relative;
+      flex: 1;
+      min-height: 260px;
+      border-radius: 14px;
+      border: 1px solid var(--line);
+      background: #0f1420;
+      overflow: hidden;
+    }
+    canvas { width: 100%; height: 100%; display: block; }
+    .overlay {
+      position: fixed;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: rgba(8, 11, 18, 0.78);
+      backdrop-filter: blur(5px);
+      padding: 16px;
+      z-index: 20;
+    }
+    .overlay.open { display: flex; }
+    .modal {
+      width: min(390px, 100%);
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      text-align: center;
+    }
+    .modal h2 { margin: 0; font-size: 22px; }
+    .modal p { margin: 0; color: var(--muted); font-size: 13px; }
+    .ready-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 12px; }
+    .badge { padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: #0e131e; color: var(--muted); }
+    .badge.yes { border-color: rgba(34,197,94,.65); color: #86efac; }
+    .hint { text-align: center; font-size: 12px; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="hud">
+      <div class="score">
+        <span style="color:var(--cyan)" id="sMe">0</span> : <span style="color:var(--accent)" id="sOp">0</span>
+        <span style="color:var(--muted);font-size:12px;margin-left:6px;">Ziel: 15</span>
+      </div>
+      <div class="status" id="status">Bereit</div>
+      <div style="display:flex;gap:6px;">
+        <button class="btn ok" id="readyHudBtn" type="button" style="display:none;">Bereit</button>
+        <button class="btn" id="pauseBtn" type="button">Pause</button>
+      </div>
+    </div>
+
+    <div class="board">
+      <canvas id="c" width="900" height="500"></canvas>
+    </div>
+
+    <div class="hint" id="hint">Tippe/klicke auf die goldenen Münzen (oder Leertaste) • Wer zuerst 15 hat, gewinnt</div>
+  </div>
+
+  <div class="overlay" id="overlay">
+    <div class="modal">
+      <h2 id="mTitle">Pause</h2>
+      <p id="mSub">Spiel angehalten</p>
+
+      <div id="botBox" style="display:none;text-align:left;">
+        <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px;">Bot-Schwierigkeit</label>
+        <select id="botSelect" style="width:100%;">
+          <option value="easy">Leicht</option>
+          <option value="medium" selected>Mittel</option>
+          <option value="hard">Schwer</option>
+        </select>
+      </div>
+
+      <div id="readyBox" class="ready-row" style="display:none;">
+        <div class="badge" id="bSelf">Du: nicht bereit</div>
+        <div class="badge" id="bPeer">Gegner: nicht bereit</div>
+      </div>
+
+      <button class="btn ok" id="readyBtn" type="button" style="display:none;">Bereit</button>
+      <button class="btn primary" id="resumeBtn" type="button">Weiterspielen</button>
+      <button class="btn ok" id="rematchBtn" type="button" style="display:none;">Revanche anfragen</button>
+      <button class="btn" id="restartBtn" type="button">Neu starten</button>
+      <button class="btn danger" id="exitBtn" type="button">Spiel verlassen</button>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const mode = ['solo', 'local', 'multi'].includes(params.get('mode')) ? params.get('mode') : 'solo';
+    const room = (params.get('room') || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+    const GOAL = 15;
+
+    const BOT_MS = { easy: 1150, medium: 720, hard: 430 };
+    const W = 900, H = 500;
+
+    const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d');
+    const sMeEl = document.getElementById('sMe');
+    const sOpEl = document.getElementById('sOp');
+    const statusEl = document.getElementById('status');
+    const overlay = document.getElementById('overlay');
+    const mTitle = document.getElementById('mTitle');
+    const mSub = document.getElementById('mSub');
+    const botBox = document.getElementById('botBox');
+    const botSelect = document.getElementById('botSelect');
+    const readyBox = document.getElementById('readyBox');
+    const bSelf = document.getElementById('bSelf');
+    const bPeer = document.getElementById('bPeer');
+    const readyBtn = document.getElementById('readyBtn');
+    const readyHudBtn = document.getElementById('readyHudBtn');
+    const resumeBtn = document.getElementById('resumeBtn');
+    const rematchBtn = document.getElementById('rematchBtn');
+    const restartBtn = document.getElementById('restartBtn');
+
+    const state = {
+      scoreMe: 0,
+      scoreOp: 0,
+      coin: { x: W * 0.5, y: H * 0.5, r: 34 },
+      phase: mode === 'multi' ? 'lobby' : 'playing', // lobby | playing | paused | ended
+      role: mode === 'multi' ? 'pending' : 'solo', // host | guest | solo
+      selfReady: false,
+      peerReady: false,
+      selfRematch: false,
+      peerRematch: false,
+      lastBotHit: 0,
+      flash: 0
+    };
+
+    let peer = null;
+    let conn = null;
+
+    function setStatus(t) { statusEl.textContent = t; }
+    function updateScores() {
+      sMeEl.textContent = state.scoreMe;
+      sOpEl.textContent = state.scoreOp;
+    }
+    function sendNet(data) {
+      if (mode === 'multi' && conn && conn.open) conn.send(data);
+    }
+    function spawnCoin() {
+      state.coin.x = 90 + Math.random() * (W - 180);
+      state.coin.y = 85 + Math.random() * (H - 170);
+    }
+
+    function openOverlay(title, sub) {
+      mTitle.textContent = title;
+      mSub.textContent = sub;
+      overlay.classList.add('open');
+      syncUi();
+    }
+    function closeOverlay() {
+      overlay.classList.remove('open');
+      syncUi();
+    }
+
+    function syncUi() {
+      const isMulti = mode === 'multi';
+      const connected = Boolean(conn && conn.open);
+      botBox.style.display = mode === 'solo' ? 'block' : 'none';
+      readyBox.style.display = isMulti ? 'grid' : 'none';
+      readyHudBtn.style.display = (isMulti && state.phase === 'lobby') ? 'inline-block' : 'none';
+      readyBtn.style.display = (isMulti && state.phase === 'lobby') ? 'inline-block' : 'none';
+
+      bSelf.textContent = `Du: ${state.selfReady ? 'Bereit' : 'nicht bereit'}`;
+      bPeer.textContent = `Gegner: ${connected ? (state.peerReady ? 'Bereit' : 'nicht bereit') : 'offline'}`;
+      bSelf.classList.toggle('yes', state.selfReady);
+      bPeer.classList.toggle('yes', state.peerReady);
+
+      readyBtn.disabled = state.selfReady || !connected;
+      readyHudBtn.disabled = state.selfReady || !connected;
+
+      resumeBtn.style.display = state.phase === 'paused' ? 'inline-block' : 'none';
+      restartBtn.style.display = isMulti ? 'none' : 'inline-block';
+
+      const showRematch = isMulti && state.phase === 'ended';
+      rematchBtn.style.display = showRematch ? 'inline-block' : 'none';
+      if (showRematch) {
+        if (state.selfRematch && !state.peerRematch) {
+          rematchBtn.textContent = 'Warte auf Gegner…';
+          rematchBtn.disabled = true;
+        } else if (state.selfRematch && state.peerRematch) {
+          rematchBtn.textContent = 'Startet…';
+          rematchBtn.disabled = true;
+        } else {
+          rematchBtn.textContent = 'Revanche anfragen';
+          rematchBtn.disabled = !connected;
+        }
+      }
+    }
+
+    function resetMatch(nextPhase = 'playing') {
+      state.scoreMe = 0;
+      state.scoreOp = 0;
+      state.selfRematch = false;
+      state.peerRematch = false;
+      state.lastBotHit = performance.now();
+      state.phase = nextPhase;
+      spawnCoin();
+      updateScores();
+      if (nextPhase === 'playing') closeOverlay();
+      else syncUi();
+    }
+
+    function finishMatch(iWon) {
+      state.phase = 'ended';
+      state.selfRematch = false;
+      state.peerRematch = false;
+      openOverlay(iWon ? 'Gewonnen!' : 'Verloren', `Endstand ${state.scoreMe} : ${state.scoreOp}`);
+    }
+
+    function awardPoint(toSelf) {
+      if (state.phase !== 'playing') return;
+      if (toSelf) {
+        state.scoreMe += 1;
+        state.flash = 1;
+        sendNet({ type: 'score_update', opScore: state.scoreMe });
+      } else {
+        state.scoreOp += 1;
+      }
+      spawnCoin();
+      updateScores();
+      sendNet({ type: 'coin', x: state.coin.x, y: state.coin.y });
+
+      if (state.scoreMe >= GOAL) {
+        sendNet({ type: 'game_over', loserWon: true });
+        finishMatch(true);
+      } else if (state.scoreOp >= GOAL) {
+        finishMatch(false);
+      }
+    }
+
+    function handleCanvasHit(clientX, clientY) {
+      if (state.phase !== 'playing') return;
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const x = ((clientX - rect.left) / rect.width) * W;
+      const y = ((clientY - rect.top) / rect.height) * H;
+      const dist = Math.hypot(x - state.coin.x, y - state.coin.y);
+      if (dist <= state.coin.r + 16) awardPoint(true);
+    }
+
+    canvas.addEventListener('pointerdown', (e) => handleCanvasHit(e.clientX, e.clientY));
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Space') { e.preventDefault(); awardPoint(true); }
+      if (e.key === 'Escape' || e.key.toLowerCase() === 'p') togglePause();
+    });
+
+    function togglePause() {
+      if (state.phase === 'playing') {
+        state.phase = 'paused';
+        openOverlay('Pause', 'Spiel angehalten');
+        sendNet({ type: 'pause', paused: true });
+      } else if (state.phase === 'paused') {
+        state.phase = 'playing';
+        closeOverlay();
+        sendNet({ type: 'pause', paused: false });
+      }
+    }
+
+    function setReady() {
+      if (mode !== 'multi' || state.selfReady) return;
+      state.selfReady = true;
+      sendNet({ type: 'ready', ready: true });
+      syncUi();
+      if (state.role === 'host' && state.selfReady && state.peerReady) {
+        resetMatch('playing');
+        sendNet({ type: 'start', x: state.coin.x, y: state.coin.y });
+      }
+    }
+
+    function requestRematch() {
+      if (mode !== 'multi' || state.phase !== 'ended' || state.selfRematch) return;
+      state.selfRematch = true;
+      sendNet({ type: 'rematch' });
+      syncUi();
+      if (state.role === 'host' && state.selfRematch && state.peerRematch) {
+        resetMatch('playing');
+        sendNet({ type: 'rematch_start', x: state.coin.x, y: state.coin.y });
+      }
+    }
+
+    function cleanupNet() {
+      if (conn) { try { conn.close(); } catch {} conn = null; }
+      if (peer) { try { peer.destroy(); } catch {} peer = null; }
+    }
+
+    function bindConn(c) {
+      conn = c;
+      state.selfReady = false;
+      state.peerReady = false;
+      state.selfRematch = false;
+      state.peerRematch = false;
+
+      conn.on('open', () => {
+        state.phase = 'lobby';
+        setStatus(`Raum ${room} • Verbunden`);
+        openOverlay('Bereit-Check', 'Beide müssen auf „Bereit“ drücken.');
+      });
+
+      conn.on('data', (msg) => {
+        if (!msg || typeof msg !== 'object') return;
+        if (msg.type === 'ready') {
+          state.peerReady = Boolean(msg.ready);
+          syncUi();
+          if (state.role === 'host' && state.selfReady && state.peerReady) {
+            resetMatch('playing');
+            sendNet({ type: 'start', x: state.coin.x, y: state.coin.y });
+          }
+        } else if (msg.type === 'start' || msg.type === 'rematch_start') {
+          resetMatch('playing');
+          if (typeof msg.x === 'number') { state.coin.x = msg.x; state.coin.y = msg.y; }
+        } else if (msg.type === 'score_update') {
+          state.scoreOp = Number(msg.opScore) || 0;
+          updateScores();
+        } else if (msg.type === 'coin') {
+          state.coin.x = msg.x;
+          state.coin.y = msg.y;
+        } else if (msg.type === 'game_over') {
+          finishMatch(Boolean(msg.loserWon));
+        } else if (msg.type === 'pause') {
+          if (state.phase === 'ended' || state.phase === 'lobby') return;
+          state.phase = msg.paused ? 'paused' : 'playing';
+          if (state.phase === 'paused') openOverlay('Pause (Gegner)', 'Der Gegner hat pausiert.');
+          else closeOverlay();
+        } else if (msg.type === 'rematch') {
+          state.peerRematch = true;
+          syncUi();
+          if (state.role === 'host' && state.selfRematch && state.peerRematch) {
+            resetMatch('playing');
+            sendNet({ type: 'rematch_start', x: state.coin.x, y: state.coin.y });
+          }
+        }
+      });
+
+      conn.on('close', () => {
+        state.peerReady = false;
+        state.peerRematch = false;
+        state.phase = 'lobby';
+        setStatus('Verbindung getrennt');
+        openOverlay('Verbindung getrennt', 'Der Gegner hat den Raum verlassen.');
+      });
+    }
+
+    function initMulti() {
+      cleanupNet();
+      if (!room) {
+        state.role = 'solo';
+        state.phase = 'playing';
+        setStatus('Kein Raum-Code → Solo-Bot');
+        return;
+      }
+      const hostId = `rsmet-rush-${room}`;
+      setStatus(`Raum ${room}: verbinde…`);
+      peer = new Peer(hostId);
+
+      peer.on('open', () => {
+        state.role = 'host';
+        state.phase = 'lobby';
+        setStatus(`Raum ${room} offen • Warte auf Spieler 2…`);
+        openOverlay('Warte auf Gegner', `Raum-Code: ${room}`);
+        peer.on('connection', (incoming) => bindConn(incoming));
+      });
+
+      peer.on('error', (err) => {
+        if (err && err.type === 'unavailable-id') {
+          state.role = 'guest';
+          try { peer.destroy(); } catch {}
+          peer = new Peer();
+          peer.on('open', () => {
+            const outgoing = peer.connect(hostId, { reliable: true });
+            bindConn(outgoing);
+          });
+          peer.on('error', () => {
+            state.role = 'solo';
+            state.phase = 'playing';
+            setStatus('Beitritt fehlgeschlagen → Solo-Bot');
+          });
+        } else {
+          state.role = 'solo';
+          state.phase = 'playing';
+          setStatus('P2P blockiert → Solo-Bot');
+        }
+      });
+    }
+
+    document.getElementById('pauseBtn').addEventListener('click', togglePause);
+    resumeBtn.addEventListener('click', togglePause);
+    readyBtn.addEventListener('click', setReady);
+    readyHudBtn.addEventListener('click', setReady);
+    rematchBtn.addEventListener('click', requestRematch);
+    restartBtn.addEventListener('click', () => resetMatch('playing'));
+    document.getElementById('exitBtn').addEventListener('click', () => {
+      cleanupNet();
+      if (window.parent && window.parent !== window) window.parent.postMessage({ type: 'EXIT_GAME' }, '*');
+      else location.href = '../../index.html';
+    });
+
+    function loop(now) {
+      if (state.phase === 'playing') {
+        if (mode === 'solo') {
+          const interval = BOT_MS[botSelect.value] || BOT_MS.medium;
+          if (now - state.lastBotHit > interval) {
+            state.lastBotHit = now;
+            awardPoint(false);
+          }
+        } else if (mode === 'local') {
+          if (now - state.lastBotHit > 950) {
+            state.lastBotHit = now;
+            state.scoreOp = Math.min(GOAL, state.scoreOp + 1);
+            updateScores();
+          }
+        }
+      }
+
+      ctx.clearRect(0, 0, W, H);
+      ctx.fillStyle = state.flash > 0 ? `rgba(56,189,248,${state.flash * 0.16})` : 'rgba(255,255,255,0)';
+      ctx.fillRect(0, 0, W, H);
+      state.flash = Math.max(0, state.flash - 0.06);
+
+      // Münze
+      const pulse = Math.sin(now / 150) * 3;
+      ctx.beginPath();
+      ctx.arc(state.coin.x, state.coin.y, state.coin.r + pulse, 0, Math.PI * 2);
+      ctx.fillStyle = '#facc15';
+      ctx.fill();
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = '#fef08a';
+      ctx.stroke();
+
+      ctx.fillStyle = '#1f1600';
+      ctx.font = '800 22px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('TAP', state.coin.x, state.coin.y);
+
+      requestAnimationFrame(loop);
+    }
+
+    if (mode === 'multi') {
+      setStatus(`Online-Raum ${room || '—'}`);
+      initMulti();
+    } else if (mode === 'local') {
+      setStatus('Lokal-Test');
+    } else {
+      setStatus(`Solo: Bot (${botSelect.options[botSelect.selectedIndex].text})`);
+    }
+
+    botSelect.addEventListener('change', () => {
+      setStatus(`Solo: Bot (${botSelect.options[botSelect.selectedIndex].text})`);
+    });
+
+    spawnCoin();
+    syncUi();
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
