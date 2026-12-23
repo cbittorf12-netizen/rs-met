@@ -13,6 +13,7 @@
       --muted: #96a5be;
       --accent: #ff7a1a;
       --cyan: #38bdf8;
+      --ok: #22c55e;
     }
     * { box-sizing: border-box; touch-action: none; }
     html, body {
@@ -44,7 +45,7 @@
     }
     .scores { font-weight: 800; font-size: 17px; letter-spacing: 1px; }
     .status { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .btn {
+    .btn, select {
       border: 1px solid var(--line);
       background: #1f283a;
       color: var(--text);
@@ -53,16 +54,10 @@
       font-weight: 700;
       cursor: pointer;
     }
-    .btn.primary {
-      border: 0;
-      background: var(--accent);
-      color: #140d07;
-    }
-    .btn.danger {
-      border-color: rgba(248, 113, 113, 0.45);
-      background: rgba(127, 29, 29, 0.35);
-      color: #fecaca;
-    }
+    .btn.primary { border: 0; background: var(--accent); color: #140d07; }
+    .btn.ok { border: 0; background: var(--ok); color: #07190d; }
+    .btn.danger { border-color: rgba(248, 113, 113, 0.45); background: rgba(127, 29, 29, 0.35); color: #fecaca; }
+    .btn:disabled { opacity: 0.55; cursor: default; }
     .board {
       position: relative;
       flex: 1;
@@ -72,24 +67,20 @@
       border: 1px solid var(--line);
       background: #0e131d;
     }
-    canvas {
-      width: 100%;
-      height: 100%;
-      display: block;
-    }
+    canvas { width: 100%; height: 100%; display: block; }
     .overlay {
       position: absolute;
       inset: 0;
       display: none;
       align-items: center;
       justify-content: center;
-      background: rgba(8, 11, 18, 0.76);
+      background: rgba(8, 11, 18, 0.8);
       backdrop-filter: blur(6px);
       padding: 16px;
     }
     .overlay.open { display: flex; }
     .modal {
-      width: min(360px, 100%);
+      width: min(390px, 100%);
       background: var(--panel);
       border: 1px solid var(--line);
       border-radius: 16px;
@@ -99,8 +90,11 @@
       gap: 10px;
       text-align: center;
     }
-    .modal h2 { margin: 0; font-size: 22px; }
-    .modal p { margin: 0 0 6px; color: var(--muted); font-size: 13px; }
+    .modal h2 { margin: 0; font-size: 23px; }
+    .modal p { margin: 0; color: var(--muted); font-size: 13px; }
+    .ready-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 12px; color: var(--muted); }
+    .badge { padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: #0f1420; }
+    .badge.yes { border-color: rgba(34, 197, 94, 0.6); color: #86efac; }
     .hint { text-align: center; font-size: 12px; color: var(--muted); }
   </style>
 </head>
@@ -109,16 +103,36 @@
     <div class="hud">
       <div class="scores"><span style="color:var(--cyan)" id="sLeft">0</span> : <span style="color:var(--accent)" id="sRight">0</span></div>
       <div class="status" id="status">Bereit</div>
-      <button class="btn" id="pauseBtn" type="button">Pause</button>
+      <div style="display:flex;gap:6px;">
+        <button class="btn ok" id="readyHudBtn" type="button" style="display:none;">Bereit</button>
+        <button class="btn" id="pauseBtn" type="button">Pause</button>
+      </div>
     </div>
 
     <div class="board">
       <canvas id="c" width="960" height="540"></canvas>
-      <div class="overlay" id="pauseOverlay">
+      <div class="overlay" id="overlay">
         <div class="modal">
-          <h2 id="modalTitle">Pause</h2>
-          <p id="modalSub">Spiel angehalten</p>
+          <h2 id="mTitle">Pause</h2>
+          <p id="mSub">Spiel angehalten</p>
+
+          <div id="botBox" style="display:none;text-align:left;">
+            <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px;">Bot-Schwierigkeit</label>
+            <select id="botSelect" style="width:100%;">
+              <option value="easy">Leicht</option>
+              <option value="medium">Mittel</option>
+              <option value="hard">Schwer</option>
+            </select>
+          </div>
+
+          <div id="readyBox" class="ready-row" style="display:none;">
+            <div class="badge" id="bSelf">Du: nicht bereit</div>
+            <div class="badge" id="bPeer">Gegner: nicht bereit</div>
+          </div>
+
+          <button class="btn ok" id="readyBtn" type="button" style="display:none;">Bereit</button>
           <button class="btn primary" id="resumeBtn" type="button">Weiterspielen</button>
+          <button class="btn ok" id="rematchBtn" type="button" style="display:none;">Revanche anfragen</button>
           <button class="btn" id="restartBtn" type="button">Match neu starten</button>
           <button class="btn danger" id="exitBtn" type="button">Spiel verlassen</button>
         </div>
@@ -134,83 +148,210 @@
     const mode = ['solo', 'local', 'multi'].includes(params.get('mode')) ? params.get('mode') : 'solo';
     const room = (params.get('room') || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
 
-    const W = 960, H = 540;
-    const PW = 14, PH = 96, BR = 9;
-    const WIN_SCORE = 7;
+    const BOT_CONFIG = {
+      easy:   { speed: 3.1, deadzone: 24, jitter: 0.25 },
+      medium: { speed: 5.0, deadzone: 12, jitter: 0.10 },
+      hard:   { speed: 7.4, deadzone: 4,  jitter: 0.02 }
+    };
 
+    const W = 960, H = 540, PW = 14, PH = 96, BR = 9, WIN_SCORE = 7;
     const canvas = document.getElementById('c');
     const ctx = canvas.getContext('2d');
+
     const sLeftEl = document.getElementById('sLeft');
     const sRightEl = document.getElementById('sRight');
     const statusEl = document.getElementById('status');
-    const pauseOverlay = document.getElementById('pauseOverlay');
-    const modalTitle = document.getElementById('modalTitle');
-    const modalSub = document.getElementById('modalSub');
+    const overlay = document.getElementById('overlay');
+    const mTitle = document.getElementById('mTitle');
+    const mSub = document.getElementById('mSub');
+    const botBox = document.getElementById('botBox');
+    const botSelect = document.getElementById('botSelect');
+    const readyBox = document.getElementById('readyBox');
+    const bSelf = document.getElementById('bSelf');
+    const bPeer = document.getElementById('bPeer');
+    const readyBtn = document.getElementById('readyBtn');
+    const readyHudBtn = document.getElementById('readyHudBtn');
+    const resumeBtn = document.getElementById('resumeBtn');
+    const rematchBtn = document.getElementById('rematchBtn');
+    const restartBtn = document.getElementById('restartBtn');
 
-    const game = {
+    const initialBot = BOT_CONFIG[params.get('bot')] ? params.get('bot') : 'medium';
+    botSelect.value = initialBot;
+
+    const state = {
       leftY: H / 2 - PH / 2,
       rightY: H / 2 - PH / 2,
       ballX: W / 2,
       ballY: H / 2,
-      vx: 5.4,
-      vy: 2.6,
+      vx: 5.6,
+      vy: 2.5,
       scoreL: 0,
       scoreR: 0,
       paused: false,
-      winner: null,
-      role: mode === 'multi' ? 'pending' : 'solo' // 'host' | 'guest' | 'solo'
+      phase: mode === 'multi' ? 'lobby' : 'playing', // 'lobby' | 'playing' | 'ended'
+      winnerSide: null, // 'left' | 'right' | null (immer aus Host-Sicht)
+      role: mode === 'multi' ? 'pending' : 'solo', // 'host' | 'guest' | 'solo'
+      selfReady: false,
+      peerReady: false,
+      selfRematch: false,
+      peerRematch: false,
+      botTargetOffset: 0
     };
 
     const keys = new Set();
     let touchY = null;
     let peer = null;
     let conn = null;
-    let lastSend = 0;
+    let lastSync = 0;
 
     function setStatus(t) { statusEl.textContent = t; }
-    function updateHud() {
-      sLeftEl.textContent = game.scoreL;
-      sRightEl.textContent = game.scoreR;
+    function updateScores() {
+      sLeftEl.textContent = state.scoreL;
+      sRightEl.textContent = state.scoreR;
     }
 
-    function setPaused(val, notify = true, title = 'Pause', sub = 'Spiel angehalten') {
-      game.paused = val;
-      modalTitle.textContent = title;
-      modalSub.textContent = sub;
-      pauseOverlay.classList.toggle('open', val);
-      if (notify && conn && conn.open) {
-        conn.send({ type: 'pause', paused: val });
+    function sendNet(payload) {
+      if (mode === 'multi' && conn && conn.open) conn.send(payload);
+    }
+
+    function openOverlay(title, sub) {
+      mTitle.textContent = title;
+      mSub.textContent = sub;
+      overlay.classList.add('open');
+      syncUiControls();
+    }
+
+    function closeOverlay() {
+      overlay.classList.remove('open');
+      syncUiControls();
+    }
+
+    function syncUiControls() {
+      const isMulti = mode === 'multi';
+      const connected = Boolean(conn && conn.open);
+
+      botBox.style.display = mode === 'solo' ? 'block' : 'none';
+      readyBox.style.display = isMulti ? 'grid' : 'none';
+      readyHudBtn.style.display = (isMulti && state.phase === 'lobby') ? 'inline-block' : 'none';
+      readyBtn.style.display = (isMulti && state.phase === 'lobby') ? 'inline-block' : 'none';
+
+      bSelf.textContent = `Du: ${state.selfReady ? 'Bereit' : 'nicht bereit'}`;
+      bPeer.textContent = `Gegner: ${connected ? (state.peerReady ? 'Bereit' : 'nicht bereit') : 'offline'}`;
+      bSelf.classList.toggle('yes', state.selfReady);
+      bPeer.classList.toggle('yes', state.peerReady);
+
+      readyBtn.disabled = state.selfReady || !connected;
+      readyHudBtn.disabled = state.selfReady || !connected;
+
+      resumeBtn.style.display = state.phase === 'paused' ? 'inline-block' : 'none';
+      restartBtn.style.display = isMulti ? 'none' : 'inline-block';
+
+      const showRematch = isMulti && state.phase === 'ended';
+      rematchBtn.style.display = showRematch ? 'inline-block' : 'none';
+      if (showRematch) {
+        if (state.selfRematch && !state.peerRematch) {
+          rematchBtn.textContent = 'Warte auf Gegner…';
+          rematchBtn.disabled = true;
+        } else if (state.selfRematch && state.peerRematch) {
+          rematchBtn.textContent = 'Startet…';
+          rematchBtn.disabled = true;
+        } else {
+          rematchBtn.textContent = 'Revanche anfragen';
+          rematchBtn.disabled = !connected;
+        }
       }
     }
 
     function resetBall(dir = Math.random() < 0.5 ? -1 : 1) {
-      game.ballX = W / 2;
-      game.ballY = H / 2;
-      const angle = (Math.random() * 0.65 - 0.325);
+      state.ballX = W / 2;
+      state.ballY = H / 2;
+      const angle = Math.random() * 0.65 - 0.325;
       const speed = 5.8;
-      game.vx = Math.cos(angle) * speed * dir;
-      game.vy = Math.sin(angle) * speed;
+      state.vx = Math.cos(angle) * speed * dir;
+      state.vy = Math.sin(angle) * speed;
     }
 
-    function resetMatch(notify = true) {
-      game.scoreL = 0;
-      game.scoreR = 0;
-      game.leftY = H / 2 - PH / 2;
-      game.rightY = H / 2 - PH / 2;
-      game.winner = null;
-      updateHud();
+    function resetMatchState(nextPhase = 'playing') {
+      state.scoreL = 0;
+      state.scoreR = 0;
+      state.leftY = H / 2 - PH / 2;
+      state.rightY = H / 2 - PH / 2;
+      state.winnerSide = null;
+      state.selfRematch = false;
+      state.peerRematch = false;
+      state.phase = nextPhase;
+      state.paused = nextPhase !== 'playing';
+      updateScores();
       resetBall();
-      setPaused(false, false);
-      if (notify && conn && conn.open) conn.send({ type: 'restart' });
+      if (nextPhase === 'playing') closeOverlay();
+    }
+
+    function applyMatchEnd(winnerSide) {
+      state.winnerSide = winnerSide;
+      state.phase = 'ended';
+      state.paused = true;
+      state.selfRematch = false;
+      state.peerRematch = false;
+
+      if (mode === 'multi') {
+        const iWon = (state.role === 'host' && winnerSide === 'left') || (state.role === 'guest' && winnerSide === 'right');
+        openOverlay(iWon ? 'Gewonnen!' : 'Verloren', `Endstand ${state.scoreL} : ${state.scoreR} • Revanche benötigt beide.`);
+      } else {
+        openOverlay(winnerSide === 'left' ? 'Links gewinnt' : 'Rechts gewinnt', `Endstand ${state.scoreL} : ${state.scoreR}`);
+      }
+    }
+
+    function setReady() {
+      if (mode !== 'multi' || state.selfReady) return;
+      state.selfReady = true;
+      sendNet({ type: 'ready', ready: true });
+      checkBothReady();
+      syncUiControls();
+    }
+
+    function checkBothReady() {
+      if (mode !== 'multi' || state.role !== 'host') return;
+      if (state.selfReady && state.peerReady) {
+        resetMatchState('playing');
+        sendNet({ type: 'start_match' });
+      }
+    }
+
+    function requestRematch() {
+      if (mode !== 'multi' || state.phase !== 'ended' || state.selfRematch) return;
+      state.selfRematch = true;
+      sendNet({ type: 'rematch' });
+      checkBothRematch();
+      syncUiControls();
+    }
+
+    function checkBothRematch() {
+      if (mode !== 'multi' || state.role !== 'host') return;
+      if (state.selfRematch && state.peerRematch) {
+        resetMatchState('playing');
+        sendNet({ type: 'rematch_start' });
+      }
+    }
+
+    function togglePause() {
+      if (state.phase === 'ended' || state.phase === 'lobby') return;
+      if (state.phase === 'playing') {
+        state.phase = 'paused';
+        state.paused = true;
+        openOverlay('Pause', 'Spiel angehalten');
+        sendNet({ type: 'pause', paused: true });
+      } else {
+        state.phase = 'playing';
+        state.paused = false;
+        closeOverlay();
+        sendNet({ type: 'pause', paused: false });
+      }
     }
 
     window.addEventListener('keydown', (e) => {
       const k = e.key.toLowerCase();
       if (['arrowup', 'arrowdown', ' '].includes(k)) e.preventDefault();
-      if (k === 'escape' || k === 'p') {
-        if (!game.winner) setPaused(!game.paused, true);
-        return;
-      }
+      if (k === 'escape' || k === 'p') togglePause();
       keys.add(k);
     });
     window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
@@ -224,21 +365,16 @@
     canvas.addEventListener('pointerup', () => { touchY = null; });
     canvas.addEventListener('pointercancel', () => { touchY = null; });
 
-    document.getElementById('pauseBtn').addEventListener('click', () => {
-      if (!game.winner) setPaused(!game.paused, true);
-    });
-    document.getElementById('resumeBtn').addEventListener('click', () => {
-      if (game.winner) resetMatch(true);
-      else setPaused(false, true);
-    });
-    document.getElementById('restartBtn').addEventListener('click', () => resetMatch(true));
+    document.getElementById('pauseBtn').addEventListener('click', togglePause);
+    resumeBtn.addEventListener('click', togglePause);
+    readyBtn.addEventListener('click', setReady);
+    readyHudBtn.addEventListener('click', setReady);
+    rematchBtn.addEventListener('click', requestRematch);
+    restartBtn.addEventListener('click', () => resetMatchState('playing'));
     document.getElementById('exitBtn').addEventListener('click', () => {
       cleanupNet();
-      if (window.parent && window.parent !== window) {
-        window.parent.postMessage({ type: 'EXIT_GAME' }, '*');
-      } else {
-        location.href = '../../index.html';
-      }
+      if (window.parent && window.parent !== window) window.parent.postMessage({ type: 'EXIT_GAME' }, '*');
+      else location.href = '../../index.html';
     });
 
     function cleanupNet() {
@@ -248,74 +384,105 @@
 
     function bindConn(c) {
       conn = c;
+      state.selfReady = false;
+      state.peerReady = false;
+      state.selfRematch = false;
+      state.peerRematch = false;
+
       conn.on('open', () => {
-        setStatus(`Verbunden (${room}) • ${game.role === 'host' ? 'Links (Host)' : 'Rechts (Gast)'}`);
-        if (game.role === 'host') resetMatch(true);
+        setStatus(`Raum ${room} • ${state.role === 'host' ? 'Host (Links)' : 'Gast (Rechts)'}`);
+        state.phase = 'lobby';
+        openOverlay('Bereit-Check', 'Beide Spieler müssen auf „Bereit“ drücken.');
       });
+
       conn.on('data', (msg) => {
         if (!msg || typeof msg !== 'object') return;
-        if (msg.type === 'paddle') {
-          if (game.role === 'host') game.rightY = msg.y;
-          if (game.role === 'guest') game.leftY = msg.y;
-        } else if (msg.type === 'state' && game.role === 'guest') {
-          // Host schickt Weltzustand; Gast spiegelt Ball-X für eigene Perspektive
-          game.ballX = W - msg.ballX;
-          game.ballY = msg.ballY;
-          game.leftY = msg.rightY;
-          game.scoreL = msg.scoreR;
-          game.scoreR = msg.scoreL;
-          game.winner = msg.winner === 'left' ? 'right' : msg.winner === 'right' ? 'left' : null;
-          updateHud();
-          if (game.winner) {
-            setPaused(true, false, game.winner === 'left' ? 'Sieg!' : 'Niederlage', `${game.scoreL} : ${game.scoreR}`);
+        if (msg.type === 'ready') {
+          state.peerReady = Boolean(msg.ready);
+          checkBothReady();
+          syncUiControls();
+        } else if (msg.type === 'start_match' && state.role === 'guest') {
+          resetMatchState('playing');
+        } else if (msg.type === 'paddle') {
+          if (state.role === 'host') state.rightY = msg.y;
+          if (state.role === 'guest') state.leftY = msg.y;
+        } else if (msg.type === 'state' && state.role === 'guest') {
+          // Exakte Synchronisation des einen Balls aus Gast-Sicht
+          state.ballX = W - msg.ballX;
+          state.ballY = msg.ballY;
+          state.leftY = msg.rightY;
+          state.scoreL = msg.scoreR;
+          state.scoreR = msg.scoreL;
+          updateScores();
+          if (msg.winnerSide && state.phase !== 'ended') {
+            applyMatchEnd(msg.winnerSide);
           }
+        } else if (msg.type === 'game_over' && state.role === 'guest') {
+          state.scoreL = msg.scoreR;
+          state.scoreR = msg.scoreL;
+          updateScores();
+          applyMatchEnd(msg.winnerSide);
         } else if (msg.type === 'pause') {
-          if (!game.winner) {
-            setPaused(Boolean(msg.paused), false, msg.paused ? 'Pause (Gegner)' : 'Pause', msg.paused ? 'Gegner hat pausiert' : 'Spiel läuft');
-          }
-        } else if (msg.type === 'restart') {
-          resetMatch(false);
+          if (state.phase === 'ended' || state.phase === 'lobby') return;
+          state.paused = Boolean(msg.paused);
+          state.phase = state.paused ? 'paused' : 'playing';
+          if (state.paused) openOverlay('Pause (Gegner)', 'Der Gegner hat pausiert.');
+          else closeOverlay();
+        } else if (msg.type === 'rematch') {
+          state.peerRematch = true;
+          checkBothRematch();
+          syncUiControls();
+        } else if (msg.type === 'rematch_start' && state.role === 'guest') {
+          resetMatchState('playing');
         }
       });
+
       conn.on('close', () => {
-        setStatus('Verbindung getrennt');
-        setPaused(true, false, 'Verbindung getrennt', 'Der andere Spieler hat verlassen.');
+        state.peerReady = false;
+        state.peerRematch = false;
+        state.phase = 'lobby';
+        setStatus('Gegner getrennt');
+        openOverlay('Verbindung getrennt', 'Der andere Spieler hat den Raum verlassen.');
       });
     }
 
     function initMulti() {
       cleanupNet();
       if (!room) {
-        game.role = 'solo';
+        state.role = 'solo';
+        state.phase = 'playing';
         setStatus('Kein Raum-Code → Solo-Bot');
         return;
       }
-      const id = `rsmet-pong-${room}-${Math.floor(Date.now() / 60000)}`;
       const baseId = `rsmet-pong-${room}`;
       setStatus(`Raum ${room}: verbinde…`);
       peer = new Peer(baseId);
 
       peer.on('open', () => {
-        game.role = 'host';
+        state.role = 'host';
+        state.phase = 'lobby';
         setStatus(`Raum ${room} offen • Warte auf Spieler 2…`);
+        openOverlay('Warte auf Gegner', `Raum-Code: ${room}`);
         peer.on('connection', (incoming) => bindConn(incoming));
       });
 
       peer.on('error', (err) => {
         if (err && err.type === 'unavailable-id') {
-          game.role = 'guest';
+          state.role = 'guest';
           try { peer.destroy(); } catch {}
-          peer = new Peer(id);
+          peer = new Peer();
           peer.on('open', () => {
             const outgoing = peer.connect(baseId, { reliable: true });
             bindConn(outgoing);
           });
           peer.on('error', () => {
-            game.role = 'solo';
+            state.role = 'solo';
+            state.phase = 'playing';
             setStatus('Beitritt fehlgeschlagen → Solo-Bot');
           });
         } else {
-          game.role = 'solo';
+          state.role = 'solo';
+          state.phase = 'playing';
           setStatus('P2P blockiert → Solo-Bot');
         }
       });
@@ -333,144 +500,47 @@
       return Math.max(8, Math.min(H - PH - 8, y));
     }
 
+    function stepBot() {
+      const cfg = BOT_CONFIG[botSelect.value] || BOT_CONFIG.medium;
+      if (Math.random() < 0.03) {
+        state.botTargetOffset = (Math.random() * 2 - 1) * PH * cfg.jitter;
+      }
+      const center = state.rightY + PH / 2;
+      const target = state.ballY + state.botTargetOffset;
+      const diff = target - center;
+      if (Math.abs(diff) > cfg.deadzone) {
+        state.rightY = clampPaddle(state.rightY + Math.sign(diff) * Math.min(cfg.speed, Math.abs(diff)));
+      }
+    }
+
     function step() {
       const spd = 7.2;
 
-      if (!game.paused && !game.winner) {
+      if (state.phase === 'playing' && !state.paused) {
         if (mode === 'local') {
-          if (keys.has('w')) game.leftY -= spd;
-          if (keys.has('s')) game.leftY += spd;
-          if (keys.has('arrowup')) game.rightY -= spd;
-          if (keys.has('arrowdown')) game.rightY += spd;
-        } else if (mode === 'multi' && game.role === 'guest') {
+          if (keys.has('w')) state.leftY -= spd;
+          if (keys.has('s')) state.leftY += spd;
+          if (keys.has('arrowup')) state.rightY -= spd;
+          if (keys.has('arrowdown')) state.rightY += spd;
+        } else if (mode === 'multi' && state.role === 'guest') {
           let dir = 0;
           if (keys.has('w') || keys.has('arrowup')) dir -= 1;
           if (keys.has('s') || keys.has('arrowdown')) dir += 1;
           if (!dir) dir = readPadAxis();
-          if (touchY !== null) game.rightY += (touchY - PH / 2 - game.rightY) * 0.25;
-          else game.rightY += dir * spd;
+          if (touchY !== null) state.rightY += (touchY - PH / 2 - state.rightY) * 0.25;
+          else state.rightY += dir * spd;
         } else {
           let dir = 0;
           if (keys.has('w') || keys.has('arrowup')) dir -= 1;
           if (keys.has('s') || keys.has('arrowdown')) dir += 1;
           if (!dir) dir = readPadAxis();
-          if (touchY !== null) game.leftY += (touchY - PH / 2 - game.leftY) * 0.25;
-          else game.leftY += dir * spd;
+          if (touchY !== null) state.leftY += (touchY - PH / 2 - state.leftY) * 0.25;
+          else state.leftY += dir * spd;
         }
 
-        game.leftY = clampPaddle(game.leftY);
-        game.rightY = clampPaddle(game.rightY);
+        state.leftY = clampPaddle(state.leftY);
+        state.rightY = clampPaddle(state.rightY);
 
-        const canSimBall = mode !== 'multi' || game.role === 'host';
-        if (canSimBall) {
-          if (mode === 'solo') {
-            const target = game.ballY - PH / 2;
-            game.rightY = clampPaddle(game.rightY + Math.sign(target - game.rightY) * Math.min(4.6, Math.abs(target - game.rightY)));
-          }
-
-          game.ballX += game.vx;
-          game.ballY += game.vy;
-
-          if (game.ballY - BR < 0 || game.ballY + BR > H) {
-            game.vy *= -1;
-            game.ballY = Math.max(BR, Math.min(H - BR, game.ballY));
-          }
-
-          // Linker Schläger
-          if (game.ballX - BR <= 28 + PW && game.ballX + BR >= 28 && game.ballY >= game.leftY && game.ballY <= game.leftY + PH && game.vx < 0) {
-            const hit = ((game.ballY - (game.leftY + PH / 2)) / (PH / 2));
-            const speed = Math.min(12.5, Math.hypot(game.vx, game.vy) * 1.06);
-            game.vx = Math.abs(Math.cos(hit * 0.9) * speed);
-            game.vy = Math.sin(hit * 0.9) * speed;
-            game.ballX = 28 + PW + BR;
-          }
-
-          // Rechter Schläger
-          const rx = W - 28 - PW;
-          if (game.ballX + BR >= rx && game.ballX - BR <= rx + PW && game.ballY >= game.rightY && game.ballY <= game.rightY + PH && game.vx > 0) {
-            const hit = ((game.ballY - (game.rightY + PH / 2)) / (PH / 2));
-            const speed = Math.min(12.5, Math.hypot(game.vx, game.vy) * 1.06);
-            game.vx = -Math.abs(Math.cos(hit * 0.9) * speed);
-            game.vy = Math.sin(hit * 0.9) * speed;
-            game.ballX = rx - BR;
-          }
-
-          // Punkte
-          if (game.ballX < 0) {
-            game.scoreR += 1;
-            updateHud();
-            if (game.scoreR >= WIN_SCORE) {
-              game.winner = 'right';
-              setPaused(true, false, mode === 'multi' ? 'Niederlage' : 'Rechts gewinnt', `${game.scoreL} : ${game.scoreR}`);
-            } else resetBall(-1);
-          } else if (game.ballX > W) {
-            game.scoreL += 1;
-            updateHud();
-            if (game.scoreL >= WIN_SCORE) {
-              game.winner = 'left';
-              setPaused(true, false, mode === 'multi' ? 'Sieg!' : 'Links gewinnt', `${game.scoreL} : ${game.scoreR}`);
-            } else resetBall(1);
-          }
-        }
-
-        const now = performance.now();
-        if (mode === 'multi' && conn && conn.open && now - lastSend > 33) {
-          lastSend = now;
-          if (game.role === 'host') {
-            conn.send({
-              type: 'state',
-              ballX: game.ballX,
-              ballY: game.ballY,
-              rightY: game.leftY,
-              scoreL: game.scoreL,
-              scoreR: game.scoreR,
-              winner: game.winner
-            });
-          } else if (game.role === 'guest') {
-            conn.send({ type: 'paddle', y: game.rightY });
-          }
-        }
-      }
-
-      draw();
-      requestAnimationFrame(step);
-    }
-
-    function draw() {
-      ctx.clearRect(0, 0, W, H);
-      ctx.save();
-      ctx.setLineDash([10, 12]);
-      ctx.strokeStyle = '#243047';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(W / 2, 16);
-      ctx.lineTo(W / 2, H - 16);
-      ctx.stroke();
-      ctx.restore();
-
-      ctx.fillStyle = '#38bdf8';
-      ctx.fillRect(28, game.leftY, PW, PH);
-
-      ctx.fillStyle = '#ff7a1a';
-      ctx.fillRect(W - 28 - PW, game.rightY, PW, PH);
-
-      ctx.fillStyle = '#f8fafc';
-      ctx.beginPath();
-      ctx.arc(game.ballX, game.ballY, BR, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    if (mode === 'multi') {
-      document.getElementById('hint').textContent = `Online-Raum ${room || '—'} • Steuerung: W/S, Pfeile, Controller oder Touch`;
-      initMulti();
-    } else if (mode === 'local') {
-      setStatus('Lokal: 2 Spieler');
-    } else {
-      setStatus('Solo: gegen Bot (bis 7 Punkte)');
-    }
-
-    resetBall();
-    requestAnimationFrame(step);
-  </script>
-</body>
-</html>
+        const isAuthoritative = mode !== 'multi' || state.role === 'host';
+        if (isAuthoritative) {
+          if (mode ===
